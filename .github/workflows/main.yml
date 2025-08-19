@@ -1,0 +1,76 @@
+name: Build TWRP (gta4lwifi)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 720
+
+    steps:
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/lib/android
+          df -h
+
+      - name: Install build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl openjdk-11-jdk python3 unzip zip rsync bc bison \
+            build-essential ccache zstd lz4 lzop libssl-dev libxml2-utils xsltproc
+
+      - name: Install repo tool
+        run: |
+          mkdir -p $HOME/bin
+          curl -o $HOME/bin/repo https://storage.googleapis.com/git-repo-downloads/repo
+          chmod a+x $HOME/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+
+      - name: Configure git
+        run: |
+          git config --global user.name "actions"
+          git config --global user.email "actions@github.com"
+          git config --global core.filemode false
+
+      - name: Init TWRP source (minimal manifest)
+        run: |
+          mkdir -p workspace && cd workspace
+          repo init -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
+          mkdir -p .repo/local_manifests
+          cat > .repo/local_manifests/gta4lwifi.xml <<'EOF'
+<manifest>
+  <project name="juic3b0x/twrp_device_samsung_gta4lwifi"
+           path="device/samsung/gta4lwifi"
+           revision="android-11" />
+</manifest>
+EOF
+
+      - name: Sync sources (lean)
+        run: |
+          cd workspace
+          repo sync -c -j8 --no-clone-bundle --no-tags
+
+      - name: Build recoveryimage
+        run: |
+          cd workspace
+          export ALLOW_MISSING_DEPENDENCIES=true
+          source build/envsetup.sh
+          lunch twrp_gta4lwifi-eng
+          mka -j$(nproc) recoveryimage
+
+      - name: Package Odin tar.md5
+        run: |
+          cd workspace/out/target/product/gta4lwifi
+          tar --format=ustar -cvf twrp-gta4lwifi.tar recovery.img
+          md5sum -t twrp-gta4lwifi.tar >> twrp-gta4lwifi.tar
+          mv twrp-gta4lwifi.tar twrp-gta4lwifi.tar.md5
+          ls -lh recovery.img twrp-gta4lwifi.tar.md5
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: twrp-gta4lwifi
+          path: |
+            workspace/out/target/product/gta4lwifi/recovery.img
+            workspace/out/target/product/gta4lwifi/twrp-gta4lwifi.tar.md5
